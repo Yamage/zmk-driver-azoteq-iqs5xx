@@ -66,6 +66,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define INERTIA_DRAG_THRESHOLD_TOGGLE 18
 #define INERTIA_DRAG_THRESHOLD_UP 19
 #define INERTIA_DRAG_THRESHOLD_DOWN 20
+#define INERTIA_SCROLL_FREE 21
 
 /* Tuning step sizes for the adjustable parameters. */
 #define INERTIA_FRICTION_STEP 8
@@ -96,6 +97,7 @@ static const char keymap_guide_ascii[] =
     " |     +R-top1 hold -> L7\n"
     " +Touchpad -> L4\n"
     "    +; hold -> L5 Scroll\n"
+    "       +F hold before touch -> free scroll\n"
     ".. = transparent\n"
     "\n"
     "[Base]\n"
@@ -557,6 +559,9 @@ static void start_ble_diag_typing(void) {
 static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
                                      struct zmk_behavior_binding_event event) {
     switch (binding->param1) {
+    case INERTIA_SCROLL_FREE:
+        iqs5xx_scroll_free_set(true);
+        break;
     case INERTIA_TOGGLE:
         iqs5xx_inertia_toggle();
         break;
@@ -639,6 +644,9 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
 
 static int on_keymap_binding_released(struct zmk_behavior_binding *binding,
                                       struct zmk_behavior_binding_event event) {
+    if (binding->param1 == INERTIA_SCROLL_FREE) {
+        iqs5xx_scroll_free_set(false);
+    }
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
@@ -659,6 +667,8 @@ BEHAVIOR_DT_INST_DEFINE(0, behavior_inertia_init, NULL, NULL, NULL, POST_KERNEL,
 // A glide started under one layer (e.g. Scroll) must not carry on as another action
 // (cursor movement) after that layer changes.
 static int inertia_layer_state_listener(const zmk_event_t *eh) {
+    const struct zmk_layer_state_changed *layer = as_zmk_layer_state_changed(eh);
+    iqs5xx_scroll_layer_changed(layer->layer, layer->state);
     iqs5xx_inertia_stop();
     return ZMK_EV_EVENT_BUBBLE;
 }

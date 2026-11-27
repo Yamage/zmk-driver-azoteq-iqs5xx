@@ -74,6 +74,20 @@ __weak uint32_t iqs5xx_ble_mouse_queue_used(void) { return 0; }
 // put, so waiting forever would freeze the cursor after a reconnect.
 #define IQS5XX_BLE_MAX_DEFER_MS 100
 
+static bool iqs5xx_update_scroll_session(struct iqs5xx_data *data) {
+    if (!iqs5xx_scroll_axis_session(&data->scroll_axis, (uint32_t)atomic_get(&data->scroll_session))) {
+        return false;
+    }
+
+    // Don't reinterpret queued cursor motion as scroll, or scroll as cursor motion.
+    data->ble_pending_x = 0;
+    data->ble_pending_y = 0;
+    data->ble_defer_start_ms = 0;
+    k_work_cancel_delayable(&data->inertia_work);
+    data->glide_mode = IQS5XX_GLIDE_NONE;
+    return true;
+}
+
 static void iqs5xx_emit_cursor_now(struct iqs5xx_data *data) {
     if (data->ble_pending_x == 0 && data->ble_pending_y == 0) {
         return;
@@ -95,6 +109,7 @@ static void iqs5xx_emit_cursor_now(struct iqs5xx_data *data) {
 static void iqs5xx_send_cursor(struct iqs5xx_data *data) {
     const struct iqs5xx_config *config = data->dev->config;
 
+    iqs5xx_update_scroll_session(data);
     if (config->ble_min_report_interval_ms == 0 || !iqs5xx_is_ble_transport()) {
         k_work_cancel_delayable(&data->ble_flush_work);
         data->ble_defer_start_ms = 0;
@@ -137,6 +152,8 @@ static void iqs5xx_ble_flush_work_handler(struct k_work *work) {
 }
 
 static void iqs5xx_report_cursor(struct iqs5xx_data *data, int32_t dx, int32_t dy) {
+    iqs5xx_update_scroll_session(data);
+    iqs5xx_scroll_axis_filter(&data->scroll_axis, &dx, &dy, data->x_scale_pct_rt);
     if (dx == 0 && dy == 0) {
         return;
     }
@@ -194,6 +211,9 @@ static void iqs5xx_button_release_work_handler(struct k_work *work) {
 static void iqs5xx_inertia_work_handler(struct k_work *work) {
     struct k_work_delayable *dwork = k_work_delayable_from_work(work);
     struct iqs5xx_data *data = CONTAINER_OF(dwork, struct iqs5xx_data, inertia_work);
+    if (iqs5xx_update_scroll_session(data)) {
+        return;
+    }
     const struct device *dev = data->dev;
     const struct iqs5xx_config *config = dev->config;
     // vel is per chip report; scale it to per glide tick so the glide starts at the release speed.
@@ -561,6 +581,21 @@ void iqs5xx_inertia_stop(void) {
     k_work_submit_to_queue(&iqs5xx_work_q, &data->inertia_stop_work);
 }
 
+void iqs5xx_scroll_layer_changed(uint8_t layer, bool active) {
+    struct iqs5xx_data *data = iqs5xx_inertia_data;
+    if (data != NULL && iqs5xx_inertia_config->scroll_axis_lock_layer == layer &&
+        ((atomic_get(&data->scroll_session) & 1) != active)) {
+        // Odd generations are active. A release/repress is visible even without a motion report.
+        atomic_inc(&data->scroll_session);
+    }
+}
+
+void iqs5xx_scroll_free_set(bool held) {
+    if (iqs5xx_inertia_data != NULL) {
+        atomic_set(&iqs5xx_inertia_data->scroll_free_held, held);
+    }
+}
+
 void iqs5xx_recalibrate(void) {
     struct iqs5xx_data *data = iqs5xx_inertia_data;
     if (data == NULL) {
@@ -813,6 +848,7 @@ static void iqs5xx_work_handler(struct k_work *work) {
     if (fingers > 0 && data->last_fingers == 0) {
         // A new touch instantly stops any ongoing glide.
         iqs5xx_glide_clear(data);
+        iqs5xx_scroll_axis_touch(&data->scroll_axis, atomic_get(&data->scroll_free_held) != 0);
         data->scroll_x_acc = 0;
         data->scroll_y_acc = 0;
         data->accel_x_acc = 0;
@@ -1465,6 +1501,7 @@ static int iqs5xx_init(const struct device *dev) {
         .scroll = DT_INST_PROP(n, scroll),                                                         \
         .natural_scroll_x = DT_INST_PROP(n, natural_scroll_x),                                     \
         .natural_scroll_y = DT_INST_PROP(n, natural_scroll_y),                                     \
+        .scroll_axis_lock_layer = DT_INST_PROP(n, scroll_axis_lock_layer),                          \
         .press_and_hold_time = DT_INST_PROP_OR(n, press_and_hold_time, 250),                       \
         .tap_and_drag = DT_INST_PROP(n, tap_and_drag),                                             \
         .accel_gain_min = DT_INST_PROP_OR(n, accel_gain_min, 100),                                 \

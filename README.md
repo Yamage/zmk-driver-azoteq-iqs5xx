@@ -149,6 +149,16 @@ As a result, with the processor enabled a click also stops the glide.
 
 Requires `CONFIG_INPUT_MODE_THREAD` (the Zephyr default).
 
+## Scroll axis lock
+
+For a ZMK layer that maps trackpad X/Y to wheel events, set
+`scroll-axis-lock-layer` on the trackpad to that layer ID. The driver locks
+each touch to one axis after a short initial movement, favoring vertical.
+Bind `zmk,behavior-inertia` action `21` on the scroll layer to bypass the lock:
+its held state is sampled when a touch begins, so changes during a touch only
+affect the next one. This does not change regular cursor motion or the scroll
+scaler. Leaving the property unset preserves the original two-axis behavior.
+
 ### Known limits
 
 - While the movement is held, each X is passed into the listener unsynced

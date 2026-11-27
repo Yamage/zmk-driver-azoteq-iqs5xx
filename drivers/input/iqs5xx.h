@@ -1,4 +1,5 @@
 #include <zephyr/device.h>
+#include "scroll_axis.h"
 
 #define IQS5XX_NUM_FINGERS 0x0011
 #define IQS5XX_REL_X 0x0012          // 2 bytes.
@@ -156,6 +157,7 @@ struct iqs5xx_config {
     bool scroll;
     bool natural_scroll_x;
     bool natural_scroll_y;
+    int16_t scroll_axis_lock_layer;
 
     // Axes configuration.
     bool switch_xy;
@@ -249,6 +251,9 @@ struct iqs5xx_data {
     int64_t ble_defer_start_ms; // Uptime when a BLE report was first held back for a busy queue (0 = none).
     struct k_work_delayable ble_flush_work;
     uint8_t last_fingers; // Finger count from the previous report (touch/release edge).
+    atomic_t scroll_session;
+    atomic_t scroll_free_held;
+    struct iqs5xx_scroll_axis scroll_axis;
 
     // Tap-and-drag state.
     bool tap_drag_armed;  // A single tap happened; the next touch may start a drag.

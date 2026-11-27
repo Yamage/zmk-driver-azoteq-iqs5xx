@@ -42,6 +42,9 @@ void iqs5xx_recalibrate(void);
 // Stop an ongoing glide immediately (no-op when not gliding).
 void iqs5xx_inertia_stop(void);
 
+void iqs5xx_scroll_layer_changed(uint8_t layer, bool active);
+void iqs5xx_scroll_free_set(bool held);
+
 // Adjust cursor rotation in degrees (positive = clockwise on screen).
 void iqs5xx_adjust_rotation(int delta_deg);
 
