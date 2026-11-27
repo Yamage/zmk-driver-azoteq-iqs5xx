@@ -1,0 +1,33 @@
+# Copyright (c) 2025 Mariano Uvalle
+# SPDX-License-Identifier: MIT
+
+description: |
+  Holds cursor movement (INPUT_REL_X / INPUT_REL_Y) back while a mouse button
+  is pressed, so a thumb resting on the trackpad does not turn a click into a
+  drag. The held movement is sent together once it reaches `threshold`, or
+  dropped once the button has been held for `hold-ms` (later movement then
+  passes as is), or dropped when the buttons are released. Scroll events
+  always pass. Enable/disable and the threshold are adjusted with the
+  zmk,behavior-inertia drag threshold actions and persist to flash.
+
+  Place it twice in the input listener: `<&drag_threshold 0>` before the Auto
+  Mouse Layer processor (`&zip_temp_layer`) only consumes the trackpad's fence
+  events, and `<&drag_threshold 1>` after it decides the movement.
+
+compatible: "zmk,input-processor-drag-threshold"
+
+include: ip_one_param.yaml
+
+properties:
+  threshold:
+    type: int
+    default: 10
+    description: |
+      Movement (counts, max of |X| and |Y| summed since the press) at which
+      the held movement is sent and the drag starts. 2..30, even.
+  hold-ms:
+    type: int
+    default: 250
+    description: |
+      Time after the press after which held movement is dropped and later
+      movement passes as is (fine drags after a short wait).

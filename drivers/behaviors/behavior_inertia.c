@@ -38,6 +38,10 @@
 #include <zmk_scroll_speed.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+#include <zmk_drag_threshold.h>
+#endif
+
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 /* Action codes carried in the behavior binding parameter. */
@@ -59,6 +63,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define INERTIA_SCROLL_SPEED_UP 15
 #define INERTIA_SCROLL_SPEED_DOWN 16
 #define INERTIA_RECALIBRATE 17
+#define INERTIA_DRAG_THRESHOLD_TOGGLE 18
+#define INERTIA_DRAG_THRESHOLD_UP 19
+#define INERTIA_DRAG_THRESHOLD_DOWN 20
 
 /* Tuning step sizes for the adjustable parameters. */
 #define INERTIA_FRICTION_STEP 8
@@ -67,9 +74,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define INERTIA_SCALE_STEP_PCT 10
 #define INERTIA_X_SCALE_STEP_PCT 10
 #define INERTIA_SCROLL_SPEED_STEP_PCT 10
+#define INERTIA_DRAG_THRESHOLD_STEP 2
 #define DIAG_TYPE_STEP_MS 12
 
-static char diag_buf[768];
+// Worst case of all diag lines (two BLE links, crash record, all scroll slots) is ~750 bytes.
+static char diag_buf[1024];
 static const char *diag_active_text;
 static size_t diag_pos;
 static uint32_t diag_active_keycode;
@@ -119,9 +128,9 @@ static const char keymap_guide_ascii[] =
     "..    ..    ..    ..    ..    ..    | ..    ..    ..    Guide ..    ..\n"
     "..    ..    ..    ..    ..    ..    | ..    BTCLR OutTg Unlck RFMod ..\n"
     "\n"
-    "[L7 Touchpad (Fric=glide, MSpd=flick, Recal=re-init, Rot=angle, Spd=speed, X=horiz%, Scr=scroll/host)]\n"
+    "[L7 Touchpad (Fric=glide, MSpd=flick, Recal=re-init, Rot=angle, Spd=speed, X=horiz%, Scr=scroll/host, Drg=drag threshold)]\n"
     "..    ..    ..    ..    ..    ..    | ..    Fric+ Fric- MSpd+ MSpd- Recal\n"
-    "..    ..    ..    ..    ..    ..    | ..    Inert Rot+  Rot-  Spd+  Spd-\n"
+    "..    ..    Drg-  Drg+  DrgOn ..    | ..    Inert Rot+  Rot-  Spd+  Spd-\n"
     "..    ..    ..    ..    ..    ..    | ..    Reset X+    X-    Scr+  Scr-\n";
 
 static uint32_t char_to_zmk_keycode(char c) {
@@ -468,6 +477,12 @@ static void build_ble_diag_report(char *buf, size_t size) {
     }
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+    if (off > 0 && (size_t)off < size) {
+        off += zmk_drag_threshold_format_status(buf + off, size - off);
+    }
+#endif
+
 #if IS_ENABLED(CONFIG_ZMK_CRASH_GUARD)
     if (off > 0 && (size_t)off < size) {
         off += zmk_crash_guard_format(buf + off, size - off);
@@ -562,6 +577,9 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
 #if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_SCROLL_SPEED)
         zmk_scroll_speed_reset_current();
 #endif
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+        zmk_drag_threshold_reset();
+#endif
         break;
     case INERTIA_BLE_DIAG:
         start_ble_diag_typing();
@@ -599,6 +617,17 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
         break;
     case INERTIA_SCROLL_SPEED_DOWN:
         zmk_scroll_speed_adjust(-INERTIA_SCROLL_SPEED_STEP_PCT);
+        break;
+#endif
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+    case INERTIA_DRAG_THRESHOLD_TOGGLE:
+        zmk_drag_threshold_toggle();
+        break;
+    case INERTIA_DRAG_THRESHOLD_UP:
+        zmk_drag_threshold_adjust(INERTIA_DRAG_THRESHOLD_STEP);
+        break;
+    case INERTIA_DRAG_THRESHOLD_DOWN:
+        zmk_drag_threshold_adjust(-INERTIA_DRAG_THRESHOLD_STEP);
         break;
 #endif
     default:

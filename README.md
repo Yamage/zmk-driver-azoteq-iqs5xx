@@ -90,6 +90,110 @@ values.
 input-processors = <&zip_xy_to_scroll_mapper>, <&scroll_speed>;
 ```
 
+## Drag threshold (optional)
+
+With a thumb resting on the trackpad, pressing a click key often moves the
+thumb a little, and the host turns the click into a drag (text selection,
+dragged links or files). The `zmk,input-processor-drag-threshold` input
+processor holds cursor movement back while any mouse button is pressed:
+
+- When the movement held since the press reaches `threshold` counts
+  (max of |X| and |Y|), it is sent together and later movement passes, so a
+  deliberate drag ends where the thumb moved.
+- When the button has been held for `hold-ms` first, the held movement is
+  dropped and later movement passes (press, wait, then drag a few pixels).
+- When all buttons are released before either, the held movement is dropped:
+  the host sees a plain click.
+- Scroll events always pass. A session covers all buttons, from the first
+  press to the last release; settings changed during a press apply to the next.
+
+Enable/disable and the threshold (2 to 30, step 2) persist to flash under
+`iqs5xx_drag/state`. `zmk,behavior-inertia` actions: `18` toggles, `19` raises
+and `20` lowers the threshold; the reset action (`5`) restores enabled and the
+devicetree threshold; `INERTIA_BLE_DIAG` reports e.g. `[Drag] ON 10px 250ms`.
+
+```
+/ {
+    drag_threshold: drag_threshold {
+        compatible = "zmk,input-processor-drag-threshold";
+        #input-processor-cells = <1>;
+        threshold = <10>; /* counts after the scaler */
+        hold-ms = <250>;
+    };
+};
+
+/* Stage 0 before the Auto Mouse Layer processor, stage 1 after it. */
+input-processors = <&zip_xy_scaler 1 4>, <&drag_threshold 0>,
+                   <&zip_temp_layer 4 2000>, <&drag_threshold 1>;
+```
+
+Stage 0 only consumes the trackpad's fence events (below), so a fence never
+extends the Auto Mouse Layer. Stage 1 decides the movement after the layer
+processor, so held-back jitter still keeps the layer alive.
+
+### Fence contract with the pointing driver
+
+Movement produced before a press (a glide, or deltas this driver holds back for
+the BLE connection interval) can reach the input thread after the press. When
+an enabled press starts, the processor calls
+`bool zmk_drag_threshold_on_press_start(uint32_t seq)` on the input thread
+(declared in `include/zmk_drag_threshold.h`). The weak default returns `false`;
+the processor then only drops the first movement pair after the press. This
+driver overrides it: it queues work on the trackpad work queue that stops the
+glide, drops the unsent coalesced deltas, and reports one fence event
+(`INPUT_EV_VENDOR_START`, code `ZMK_DRAG_THRESHOLD_FENCE`, value `seq`). All
+cursor output runs on that queue and the input queue is handled in order, so
+every movement before the fence is pre-press movement and is dropped. Fences
+with an old `seq` are ignored, and the processor stops waiting after 500 ms.
+As a result, with the processor enabled a click also stops the glide.
+
+Requires `CONFIG_INPUT_MODE_THREAD` (the Zephyr default).
+
+### Known limits
+
+- While the movement is held, each X is passed into the listener unsynced
+  (the listener keeps it) and the pair's Y either sends it together with Y
+  when the gate opens, or is rewritten into an unsynced X of the opposite
+  value that cancels it without a report. So a drag that first reaches the
+  threshold vertically still ends where the thumb moved. Only pressing the
+  scroll key between the X and Y of one report (microseconds) can let held
+  movement out with the wheel.
+- The press time is taken when the input thread handles the press; a stalled
+  BLE send (up to 100 ms) delays it and lengthens the wait for a fine drag.
+- The threshold is in counts after the scaler. With Windows pointer speed at
+  the default (10/20) and "Enhance pointer precision" off, one count is one
+  pixel.
+
+### Design notes
+
+- **Hold movement in an input processor, not in the driver or by lowering
+  sensitivity.** Button presses and trackpad movement are handled in queue
+  order on one input thread, so the processor knows exactly which movement
+  came after a press, and it follows the scroll speed processor's pattern.
+  Lowering sensitivity only makes misfires rarer (some apps react to 1 px) and
+  slows normal use; separate click-only and drag keys would remove the
+  press-and-drag gesture; deciding in the driver sees the press later than the
+  input thread, so jitter right after it slips through.
+- **Separate pre-press and post-press movement with a fence.** Dropping only
+  the first pair after the press leaks when two or more pairs are already
+  queued (glide, BLE hold-back); timestamping movement would need changes to
+  Zephyr's input events. The fence relies only on queue order.
+- **Stop the glide on click (when enabled).** Without it, a click during a
+  glide receives several glide reports while held and becomes a drag. Undoing
+  it later is costly because the fence contract spans the driver and the
+  processor (and the keyboard config).
+
+### Tests
+
+The decision logic (`drivers/input_processors/drag_threshold_logic.h`) has no
+Zephyr dependency and is tested on a PC with a small model of ZMK's input
+listener:
+
+```
+gcc -Wall -Wextra -I drivers/input_processors tests/drag_threshold/drag_threshold_logic_test.c -o drag_threshold_test
+./drag_threshold_test
+```
+
 ## Usage
 
 - Specify a node with the "azoteq,iqs5xx" compatible inside an i2c node in your keyboard overlay.

@@ -28,6 +28,10 @@
 #include <zmk_crash_guard.h>
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+#include <zmk_drag_threshold.h>
+#endif
+
 LOG_MODULE_REGISTER(iqs5xx, CONFIG_INPUT_LOG_LEVEL);
 
 // Bounds for the runtime-tunable inertia and cursor parameters.
@@ -268,6 +272,45 @@ static void iqs5xx_glide_clear(struct iqs5xx_data *data) {
 static void iqs5xx_inertia_stop_work_handler(struct k_work *work) {
     iqs5xx_glide_clear(CONTAINER_OF(work, struct iqs5xx_data, inertia_stop_work));
 }
+
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+/*
+ * A mouse button was pressed: stop the glide and drop the coalesced deltas not
+ * sent yet (iqs5xx_glide_clear() would send them), then report the fence. All
+ * cursor output runs on this queue, so every movement that reaches the input
+ * queue before the fence was produced before this point.
+ */
+static void iqs5xx_press_stop_work_handler(struct k_work *work) {
+    struct iqs5xx_data *data = CONTAINER_OF(work, struct iqs5xx_data, press_stop_work);
+
+    k_work_cancel_delayable(&data->inertia_work);
+    k_work_cancel_delayable(&data->ble_flush_work);
+    data->glide_mode = IQS5XX_GLIDE_NONE;
+    data->vel_x = 0;
+    data->vel_y = 0;
+    data->prev_vel_x = 0;
+    data->prev_vel_y = 0;
+    data->glide_x_acc = 0;
+    data->glide_y_acc = 0;
+    data->ble_pending_x = 0;
+    data->ble_pending_y = 0;
+    data->ble_defer_start_ms = 0;
+
+    input_report(data->dev, INPUT_EV_VENDOR_START, ZMK_DRAG_THRESHOLD_FENCE,
+                 (int32_t)atomic_get(&data->press_stop_seq), false, K_FOREVER);
+}
+
+// Called on the input thread: only hand the work to the trackpad queue.
+bool zmk_drag_threshold_on_press_start(uint32_t seq) {
+    struct iqs5xx_data *data = iqs5xx_inertia_data;
+    if (data == NULL || !data->initialized || !iqs5xx_work_q_started) {
+        return false;
+    }
+    // A queued or running stop still reports the newest number when it fences.
+    atomic_set(&data->press_stop_seq, (atomic_val_t)seq);
+    return k_work_submit_to_queue(&iqs5xx_work_q, &data->press_stop_work) >= 0;
+}
+#endif
 
 static void iqs5xx_reset_runtime_touch_state(struct iqs5xx_data *data) {
     const struct device *dev = data->dev;
@@ -1293,6 +1336,9 @@ static int iqs5xx_init(const struct device *dev) {
     k_work_init_delayable(&data->inertia_work, iqs5xx_inertia_work_handler);
     k_work_init_delayable(&data->ble_flush_work, iqs5xx_ble_flush_work_handler);
     k_work_init(&data->inertia_stop_work, iqs5xx_inertia_stop_work_handler);
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+    k_work_init(&data->press_stop_work, iqs5xx_press_stop_work_handler);
+#endif
     k_work_init(&data->recalibrate_work, iqs5xx_recalibrate_work_handler);
 
     // Seed the runtime inertia and cursor parameters from the devicetree defaults;

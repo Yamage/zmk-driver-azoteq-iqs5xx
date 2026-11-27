@@ -6,3 +6,13 @@ config ZMK_INPUT_PROCESSOR_SCROLL_SPEED
     help
       Scales scroll events by a percentage kept separately for USB and for
       each BLE profile, adjustable at runtime and persisted to flash.
+
+config ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD
+    bool "Drag threshold input processor"
+    default y
+    depends on DT_HAS_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD_ENABLED
+    depends on ZMK_POINTING
+    help
+      Holds cursor movement back while a mouse button is pressed until it
+      reaches a threshold or the button has been held long enough, so a
+      thumb resting on the trackpad does not turn a click into a drag.

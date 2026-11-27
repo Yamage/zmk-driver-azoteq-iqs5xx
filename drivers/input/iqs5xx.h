@@ -233,6 +233,10 @@ struct iqs5xx_data {
     uint8_t glide_mode;  // IQS5XX_GLIDE_* : last motion kind, used while gliding.
     int32_t glide_gain_q8; // Acceleration gain at release, applied to the whole glide.
     struct k_work inertia_stop_work; // Stops a glide from outside the report queue.
+#if IS_ENABLED(CONFIG_ZMK_INPUT_PROCESSOR_DRAG_THRESHOLD)
+    struct k_work press_stop_work;   // Mouse button press: drop glide and unsent deltas, then fence.
+    atomic_t press_stop_seq;         // Press number the next fence carries.
+#endif
     struct k_work recalibrate_work;  // Hardware reset + re-ATI + register setup on the report queue.
     uint16_t abnormal_touch_reports; // Consecutive palm / multi-blob reports (wet finger / ghost touch).
     uint16_t low_motion_reports;     // Consecutive micro-jitter / stationary reports while fingers > 0.
